@@ -22,15 +22,21 @@ const COLORS = {
 
 // Sends the form to Django and returns the planned routes
 async function planTrip(values) {
-  const response = await fetch(`${API_URL}/api/trips/`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(values),
-  });
-  const data = await response.json();
+  let response;
+  try {
+    response = await fetch(`${API_URL}/api/trips/`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(values),
+    });
+  } catch {
+    throw new Error("Cannot reach the server. Check that the backend is running.");
+  }
 
+  const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(data.error || Object.values(data).flat().join(" "));
+    const message = data.error || Object.values(data).flat().join(" ");
+    throw new Error(message || "Something went wrong. Please try again.");
   }
   return data;
 }
@@ -218,7 +224,11 @@ export default function App() {
     <main>
       <aside>
         <TripForm loading={loading} onSubmit={handleSubmit} />
-        {error && <p role="alert">{error}</p>}
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
 
         {result && (
           <>

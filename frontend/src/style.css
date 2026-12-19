@@ -28,6 +28,16 @@ form {
   height: 100%;
 }
 
+.error {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 14px;
+}
+
 .card {
   border: 1px solid #ccc;
   border-radius: 6px;

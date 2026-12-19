@@ -1,8 +1,11 @@
+import logging
 import os
 from datetime import datetime, timezone
 
 import requests
 from django.core.cache import cache
+
+logger = logging.getLogger(__name__)
 
 TIMEOUT = 30
 METERS_PER_MILE = 1609.344
@@ -20,8 +23,36 @@ def _get(url, **kwargs):
         response.raise_for_status()
         return response.json()
     except (requests.RequestException, ValueError) as exc:
-        # The raw exception can contain the API key, so it is not passed on.
-        raise ProviderError(f"Request to {url.split('/')[2]} failed") from exc
+        reply = getattr(exc, "response", None)
+        detail = reply.text[:300] if reply is not None else repr(exc)
+        key = kwargs.get("params", {}).get("key")
+        if key:  # never log the API key
+            detail = detail.replace(key, "***")
+        logger.warning("Request to %s failed: %s", url.split("/")[2], detail)
+        raise ProviderError(_readable_error(url, reply)) from exc
+
+
+SERVICES = {
+    "api.tomtom.com": "The routing service",
+    "api.open-meteo.com": "The weather service",
+    "nominatim.openstreetmap.org": "The location search",
+}
+
+
+def _readable_error(url, reply):
+    """Turns a failed request into a message for the user."""
+    service = SERVICES.get(url.split("/")[2], "An outside service")
+    if reply is None:
+        return f"{service} is not responding. Please try again in a moment."
+    if "NO_ROUTE_FOUND" in reply.text:
+        return "No truck route was found between these places. Try different locations."
+    if reply.status_code == 429:
+        return f"{service} is busy. Please wait a minute and try again."
+    if reply.status_code in (401, 403):
+        return f"{service} rejected the API key. Check TOMTOM_API_KEY in backend/.env."
+    if reply.status_code == 400:
+        return f"{service} could not handle this trip. Try different locations or a different departure time."
+    return f"{service} is having problems. Please try again later."
 
 
 def geocode(place):
@@ -29,14 +60,14 @@ def geocode(place):
                  params={"q": place, "format": "json", "limit": 1},
                  headers={"User-Agent": "weather-truck-routing/0.1"})
     if not found:
-        raise ProviderError(f"Location not found: {place}")
+        raise ProviderError(f'Could not find "{place}". Check the spelling or add the state.')
     return float(found[0]["lat"]), float(found[0]["lon"])
 
 
 def routes(origin, destination, departure, load_lb):
     key = os.getenv("TOMTOM_API_KEY")
     if not key:
-        raise ProviderError("TOMTOM_API_KEY is not set")
+        raise ProviderError("The routing service is not set up. Add TOMTOM_API_KEY to backend/.env.")
     params = {
         "key": key, "travelMode": "truck", "vehicleCommercial": "true",
         "maxAlternatives": 2,
@@ -52,7 +83,7 @@ def routes(origin, destination, departure, load_lb):
         "hours": r["summary"]["travelTimeInSeconds"] / 3600,
     } for r in data.get("routes", [])]
     if not result:
-        raise ProviderError("No truck route found")
+        raise ProviderError("No truck route was found between these places. Try different locations.")
     return result
 
 
