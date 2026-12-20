@@ -9,18 +9,26 @@ from .risk import Level, classify, rain_level, snow_level, wind_level
 NOW = datetime.now(timezone.utc)
 
 
-def fake_forecast(points):
+def hourly(wind):
     start = int(NOW.timestamp())
-    hourly = {"time": [start + 3600 * i for i in range(100)], "wind_speed_10m": [30] * 100,
-              "rain": [0] * 100, "showers": [0] * 100, "snowfall": [0] * 100}
-    return [hourly for _ in points]
+    return {"time": [start + 3600 * i for i in range(100)], "wind_speed_10m": [wind] * 100,
+            "rain": [0] * 100, "showers": [0] * 100, "snowfall": [0] * 100}
+
+
+class Everywhere(dict):
+    """Forecasts with the same weather at every place."""
+    def __init__(self, wind):
+        super().__init__()
+        self.hourly = hourly(wind)
+
+    def get(self, key, default=None):
+        return self.hourly
 
 
 class HeatmapTests(SimpleTestCase):
     def test_grid_has_49_hours_per_cell(self):
         route = {"path": [(35.1, -100), (35.1, -99)], "miles": 57, "departure": NOW}
-        with patch.object(providers, "forecast", side_effect=fake_forecast):
-            grid = heatmap.build([route], NOW, 1000)
+        grid = heatmap.build([route], NOW, 1000, Everywhere(30))
         self.assertGreater(len(grid["cells"]), 9)
         self.assertEqual(grid["cells"][0]["levels"], [1] * 49)
 
@@ -60,26 +68,44 @@ class TripTests(SimpleTestCase):
         self.assertEqual(sorted([blocked, fast, safe], key=trip.rank_key), [safe, fast, blocked])
 
 
+FOUND = [{"points": [[lat, -100], [lat, -99]], "miles": 60, "hours": h}
+         for lat, h in [(35, 1), (37, 2)]]
+
+
 class ApiTests(SimpleTestCase):
-    def post(self, **extra):
+    def post(self, path="/api/trips/", **extra):
         body = {"origin": "A", "destination": "B", "load_lb": 42000,
                 "departure": (NOW + timedelta(hours=2)).isoformat(), **extra}
-        return self.client.post("/api/trips/", body, content_type="application/json")
+        return self.client.post(path, body, content_type="application/json")
+
+    def test_step_one_lists_the_weather_to_download(self):
+        with patch.object(providers, "geocode", return_value=(35, -100)), \
+             patch.object(providers, "routes", return_value=FOUND):
+            data = self.post("/api/routes/").json()
+        self.assertEqual(len(data["routes"]), 2)
+        self.assertIn("35.00,-100.00", data["weather"]["places"])
+        self.assertIn("37.00,-99.00", data["weather"]["places"])
+        self.assertLess(data["weather"]["start"], data["weather"]["end"])
 
     def test_recommends_calmest_route(self):
-        def weather(cps):
-            for c in cps:
-                c.update(wind=40 if c["lat"] < 36 else 5, rain=0, snow=0)
-
-        found = [{"points": [(lat, -100), (lat, -99)], "miles": 60, "hours": h}
-                 for lat, h in [(35, 1), (37, 2)]]
+        # Windy on the southern route (latitude 35), calm on the northern one (37)
+        forecasts = {}
         with patch.object(providers, "geocode", return_value=(35, -100)), \
-             patch.object(providers, "routes", return_value=found), \
-             patch.object(providers, "add_weather", side_effect=weather), \
-             patch.object(providers, "forecast", side_effect=fake_forecast):
-            data = self.post().json()
+             patch.object(providers, "routes", return_value=FOUND):
+            for place in self.post("/api/routes/").json()["weather"]["places"]:
+                forecasts[place] = hourly(40 if place.startswith("35.") else 5)
+        data = self.post(routes=FOUND, forecasts=forecasts).json()
         self.assertEqual(data["routes"][0]["summary"]["worst_level"], "LOW")
         self.assertEqual(data["routes"][1]["summary"]["worst_level"], "SEVERE")
+
+    def test_missing_weather_is_reported(self):
+        response = self.post(routes=FOUND, forecasts={})
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("Weather data is missing", response.json()["error"])
+
+    def test_rejects_bad_weather_data(self):
+        response = self.post(routes=FOUND, forecasts={"35.00,-100.00": {"time": "x"}})
+        self.assertEqual(response.status_code, 400)
 
     def test_rejects_past_departure(self):
         self.assertEqual(self.post(departure="2020-01-01T00:00:00Z").status_code, 400)

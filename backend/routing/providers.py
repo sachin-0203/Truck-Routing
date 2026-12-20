@@ -3,7 +3,6 @@ import os
 from datetime import datetime, timezone
 
 import requests
-from django.core.cache import cache
 
 logger = logging.getLogger(__name__)
 
@@ -87,49 +86,9 @@ def routes(origin, destination, departure, load_lb):
     return result
 
 
-def download_forecasts(keys):
-    """Asks Open-Meteo for up to 100 places in one request."""
-    latitudes = []
-    longitudes = []
-    for key in keys:
-        latitude, longitude = key.removeprefix("weather:").split(",")
-        latitudes.append(latitude)
-        longitudes.append(longitude)
-
-    data = _get("https://api.open-meteo.com/v1/forecast", params={
-        "latitude": ",".join(latitudes),
-        "longitude": ",".join(longitudes),
-        "hourly": "wind_speed_10m,rain,showers,snowfall",
-        "wind_speed_unit": "mph",
-        "precipitation_unit": "inch",
-        "timeformat": "unixtime",
-        "forecast_days": 16,
-    })
-
-    # For a single place the API returns one object, not a list
-    if not isinstance(data, list):
-        data = [data]
-
-    forecasts = {}
-    for key, place in zip(keys, data):
-        forecasts[key] = place["hourly"]
-    return forecasts
-
-
-def forecast(points):
-    """return the hourly forecast for each (latitude, longitude) point."""
-    keys = ["weather:%.2f,%.2f" % point for point in points]
-
-    # Use what is already cached, and download only the rest
-    found = cache.get_many(keys)
-    missing = list(dict.fromkeys(key for key in keys if key not in found))
-
-    for start in range(0, len(missing), 100):
-        new_forecasts = download_forecasts(missing[start:start + 100])
-        cache.set_many(new_forecasts, 30 * 60)  # keep for 30 minutes
-        found.update(new_forecasts)
-
-    return [found[key] for key in keys]
+def weather_key(latitude, longitude):
+    """Forecasts are looked up by position rounded to 0.01 degree (about half a mile)."""
+    return "%.2f,%.2f" % (latitude, longitude)
 
 
 def weather_at(hourly, when):
@@ -151,12 +110,17 @@ def weather_at(hourly, when):
     return None
 
 
-def add_weather(checkpoints):
-    """Adds wind, rain and snow to every checkpoint, using its arrival time."""
-    points = [(c["lat"], c["lon"]) for c in checkpoints]
+def add_weather(checkpoints, forecasts):
+    """Adds wind, rain and snow to every checkpoint, using its arrival time.
 
-    for checkpoint, hourly in zip(checkpoints, forecast(points)):
+    `forecasts` maps weather_key() to Open-Meteo's hourly data. The browser downloads it,
+    so each user's own Open-Meteo free limit is used, not the server's shared one.
+    """
+    for checkpoint in checkpoints:
+        hourly = forecasts.get(weather_key(checkpoint["lat"], checkpoint["lon"]))
+        if hourly is None:
+            raise ProviderError("Weather data is missing. Please plan the trip again.")
         weather = weather_at(hourly, checkpoint["eta"])
         if weather is None:
-            raise ProviderError("The trip runs past the available weather forecast")
+            raise ProviderError("The trip runs past the available weather forecast. Choose an earlier departure.")
         checkpoint["wind"], checkpoint["rain"], checkpoint["snow"] = weather

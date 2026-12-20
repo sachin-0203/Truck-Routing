@@ -26,7 +26,7 @@ Truck gross weight sent to TomTom is load plus 35,000 lb.
 Departure is entered in the browser's time zone.
 Wind is sustained speed at 10 m; gusts are not used.
 Heatmap hour 0 is the departure time. It covers 0.5 degree cells along the routes.
-Forecasts are cached in memory for 30 minutes.
+Weather is downloaded from Open-Meteo by the browser, not the server, so each user has their own free limit (a shared host like Render uses up the server's). A trip is planned in three steps: POST /api/routes/ (routes and the places needing weather), Open-Meteo from the browser, then POST /api/trips/ (risk and heatmap).
 To do
 Guarantee 3 routes when TomTom returns fewer
 Geocoding cache

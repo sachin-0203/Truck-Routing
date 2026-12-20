@@ -20,14 +20,14 @@ const COLORS = {
   NO_TRAVEL: "#581c87",
 };
 
-// Sends the form to Django and returns the planned routes
-async function planTrip(values) {
+// Sends JSON to Django and returns its reply, or throws a readable error
+async function postJson(path, body) {
   let response;
   try {
-    response = await fetch(`${API_URL}/api/trips/`, {
+    response = await fetch(`${API_URL}${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(values),
+      body: JSON.stringify(body),
     });
   } catch {
     throw new Error("Cannot reach the server. Check that the backend is running.");
@@ -39,6 +39,62 @@ async function planTrip(values) {
     throw new Error(message || "Something went wrong. Please try again.");
   }
   return data;
+}
+
+// Downloads the hourly forecasts the server asked for, 100 places per request.
+// This runs in the browser so each user has their own Open-Meteo free limit;
+// on a shared host like Render the server's limit is used up by other apps.
+async function fetchWeather({ places, start, end }) {
+  const batches = [];
+  for (let i = 0; i < places.length; i += 100) {
+    batches.push(places.slice(i, i + 100));
+  }
+
+  const replies = await Promise.all(
+    batches.map(async (batch) => {
+      const params = new URLSearchParams({
+        latitude: batch.map((place) => place.split(",")[0]).join(","),
+        longitude: batch.map((place) => place.split(",")[1]).join(","),
+        hourly: "wind_speed_10m,rain,showers,snowfall",
+        wind_speed_unit: "mph",
+        precipitation_unit: "inch",
+        timeformat: "unixtime",
+        start_hour: start,
+        end_hour: end,
+      });
+
+      let response;
+      try {
+        response = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`);
+      } catch {
+        throw new Error("The weather service is not responding. Please try again in a moment.");
+      }
+      if (response.status === 429) {
+        throw new Error("The weather service is busy. Please wait a minute and try again.");
+      }
+      if (!response.ok) {
+        throw new Error("The weather service is having problems. Please try again later.");
+      }
+
+      const data = await response.json();
+      return Array.isArray(data) ? data : [data]; // one place gives one object, not a list
+    }),
+  );
+
+  const forecasts = {};
+  batches.forEach((batch, b) => {
+    batch.forEach((place, i) => {
+      forecasts[place] = replies[b][i].hourly;
+    });
+  });
+  return forecasts;
+}
+
+// Plans a trip in three steps: routes from Django, weather from Open-Meteo, risk from Django
+async function planTrip(values) {
+  const found = await postJson("/api/routes/", values);
+  const forecasts = await fetchWeather(found.weather);
+  return postJson("/api/trips/", { ...values, routes: found.routes, forecasts });
 }
 
 // Zooms the map so the whole route is visible

@@ -18,3 +18,4 @@ DATABASES = {}
 USE_TZ = True
 CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "OPTIONS": {"MAX_ENTRIES": 3000}}}
 REST_FRAMEWORK = {"DEFAULT_AUTHENTICATION_CLASSES": [], "UNAUTHENTICATED_USER": None}
+DATA_UPLOAD_MAX_MEMORY_SIZE = 20 * 1024 * 1024  # step 2 carries routes and weather

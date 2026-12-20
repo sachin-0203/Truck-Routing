@@ -49,15 +49,14 @@ def hourly_levels(forecast, departure, load_lb):
     return levels
 
 
-def build(routes, departure, load_lb):
-    centres = find_squares(routes)
-    forecasts = providers.forecast(centres)
-
+def build(routes, departure, load_lb, forecasts):
+    """`forecasts` maps providers.weather_key() to Open-Meteo's hourly data."""
     cells = []
-    for (latitude, longitude), forecast in zip(centres, forecasts):
-        cells.append({
-            "lat": latitude,
-            "lon": longitude,
-            "levels": hourly_levels(forecast, departure, load_lb),
-        })
+    for latitude, longitude in find_squares(routes):
+        forecast = forecasts.get(providers.weather_key(latitude, longitude))
+        if forecast is None:
+            levels = [NO_FORECAST] * (LAST_HOUR + 1)
+        else:
+            levels = hourly_levels(forecast, departure, load_lb)
+        cells.append({"lat": latitude, "lon": longitude, "levels": levels})
     return {"cell": SQUARE_SIZE, "cells": cells}
