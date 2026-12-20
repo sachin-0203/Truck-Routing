@@ -1,4 +1,7 @@
 Weather-Aware Truck Routing
+
+Live: https://truck-weather-router.netlify.app/ (frontend on Netlify, backend API on Render at https://truck-routing-tmyl.onrender.com). The free Render backend sleeps when idle, so the first trip after a quiet spell can take up to a minute.
+
 Run
 
 Backend (Python 3.12+), from backend/:
@@ -30,4 +33,3 @@ Weather is downloaded from Open-Meteo by the browser, not the server, so each us
 To do
 Guarantee 3 routes when TomTom returns fewer
 Geocoding cache
-Deployment
